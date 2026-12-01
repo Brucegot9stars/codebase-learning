@@ -1,0 +1,53 @@
+name: Validate Skill
+
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Validate Skill package and evidence contract
+        run: python scripts/validate_skill.py
+
+      - name: Install smoke test
+        run: python scripts/validate_skill.py --smoke --smoke-shell bash
+
+      - name: Check version consistency
+        shell: bash
+        run: |
+          python - <<'PY'
+          import re
+          from pathlib import Path
+          skill = Path('.agents/skills/codebase-learning-analyzer/SKILL.md').read_text(encoding='utf-8')
+          version = re.search(r'(?m)^  version: (\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$', skill)
+          assert version, 'SKILL.md must declare metadata.version as MAJOR.MINOR.PATCH'
+          v = version.group(1)
+          changelog = Path('CHANGELOG.md').read_text(encoding='utf-8')
+          # An exact section is required; '## Unreleased' alone must not satisfy
+          # the check, otherwise the assertion is always true.
+          assert re.search(rf'(?m)^##\s+{re.escape(v)}(?:\s|$)', changelog), (
+              f'CHANGELOG.md has no exact section for {v}'
+          )
+          print(f'validated version: {v}')
+          PY
+
+      - name: Validate install script syntax
+        shell: bash
+        run: bash -n scripts/install.sh
+
+      - name: Report repository status
+        run: git status --short

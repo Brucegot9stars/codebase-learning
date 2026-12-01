@@ -1,0 +1,107 @@
+# Codebase Learning Report Template
+
+Use this as a structure, not as a reason to invent content. Remove sections that have no relevance and explicitly say when a requested area has no implementation evidence.
+
+## `00-summary.md`
+
+Start the file with this front matter so a reader can tell whether the report is stale:
+
+```yaml
+---
+analyzed_commit: <git commit SHA or "unknown">
+skill_version: <version from SKILL.md>
+generated_at: <ISO 8601 timestamp>
+---
+```
+
+1. **一句话结论**
+2. **项目做什么**
+3. **最值得学习的 3–7 个点**
+4. **最值得警惕的 3–7 个风险**
+5. **架构速览**
+6. **关键运行链路**
+7. **可观测性速览**
+8. **推荐阅读顺序**
+9. **需要运行验证的假设**
+10. **报告范围和限制**
+
+## Topic document structure
+
+For each topic document, use:
+
+```markdown
+# 标题
+
+## 结论先行
+
+## 关键发现
+
+| 结论 | Evidence ID | 证据 | 为什么值得学习/关注 | 置信度 | 如何验证 |
+|---|---|---|---|---|---|
+
+Every material finding MUST carry an `Evidence ID` (for example `E-012`) that resolves to a row in `evidence-index.md`. Do not emit a finding without an ID.
+
+## 逐项分析
+
+### 发现：...
+- **代码证据**：`path/to/file:Symbol` (line/range if available)
+- **机制**：
+- **设计动机或推断**：
+- **优点**：
+- **代价/边界**：
+- **学习要点**：
+- **验证或改进实验**：
+
+## 未发现或待确认
+
+## 小结
+```
+
+## Topic-specific prompts
+
+### Architecture
+Include module map, dependency direction, startup flow, core flow, persistence/external boundaries, and architecture diagrams.
+
+### Design patterns
+Name the pattern only when the structure supports it. Show participants, concrete symbols, intent, trade-offs, and alternatives.
+
+### Data structures and algorithms
+For each item give operation, invariant, complexity, memory behavior, and why this structure fits the workload.
+
+### Performance
+Distinguish static risk from measured fact. Cover hot path, likely bottleneck, resource lifecycle, expected impact, metric/profile needed, and safe experiment.
+
+### Pitfalls
+State triggering condition, failure mode, blast radius, evidence, mitigation, and regression test or reproduction plan.
+
+### Observability
+Trace signal creation from code to sink/panel: event or metric name, level, fields, IDs, timing/cost formula, storage/transport, dashboard consumer, redaction, and failure behavior.
+
+### Testing and quality
+Map important behavior to test layers, fixtures/mocks, coverage gaps, CI gates, release checks, and reproducibility.
+
+### Security
+Describe trust boundary, input, sensitive asset, control, evidence, exploitability, and validation—not generic security advice.
+
+### Learning roadmap
+Group by beginner/intermediate/deep dive. For each item list files, prerequisite concept, exercise, expected observation, and completion signal.
+
+## `evidence-index.md`
+
+Use one row per material claim:
+
+| ID | Report section | Claim | Repository evidence | Evidence anchor | Symbol/section | Lifecycle | Reachability | Confidence | Validation needed |
+|---|---|---|---|---|---|---|---|---|---|
+| E-001 | `01-architecture.md` | ... | `src/...` | `src/...#L10-L25` | `...` | active/deprecated/uncertain | active/test-only/generated/unresolved | confirmed/inferred/needs validation | ... |
+
+`Lifecycle` and `Reachability` are independent dimensions. Lifecycle records deprecation state; reachability records whether current code paths can reach the symbol. Deprecated code can be reachable, and code with no static callers can still be loaded through reflection, plugins, configuration, or external consumers. Use `unresolved` for reachability when dynamic paths cannot be ruled out.
+
+Rules:
+
+- Evidence paths must be repository-relative and reproducible. Prefer a stable symbol name; add `#Lx-Ly` line anchors when available.
+- Every `E-xxx` referenced in a report section must have a row in this index. The index may contain rows not referenced by a section.
+- Prefer symbols, tests, config keys, route names, metric names, and log messages as anchors.
+- Never paste secrets or whole sensitive files.
+- If a claim is based on absence, record the search scope and tools used; absence is not proof unless the scope is bounded.
+- For generated or runtime-derived facts, record the command/tool, environment assumptions, timestamp or commit, and whether the result is reproducible.
+- Keep report language portable: use the repository's terminology and explain framework-specific terms on first use.

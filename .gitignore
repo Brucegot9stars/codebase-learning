@@ -1,0 +1,26 @@
+# OS/editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Generated analysis output from target repositories
+docs/codebase-learning/
+
+# Build and cache
+node_modules/
+dist/
+build/
+out/
+target/
+coverage/
+.cache/
+__pycache__/
+*.pyc
