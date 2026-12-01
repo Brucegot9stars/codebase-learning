@@ -6,6 +6,7 @@
 
 ```powershell
 python scripts/validate_skill.py
+python -m unittest discover -s tests
 ```
 
 加上安装冒烟测试（需要 bash 或 PowerShell）：
@@ -35,7 +36,7 @@ python scripts/validate_skill.py --smoke --smoke-shell bash
 
 - 保持 Skill 与具体语言、框架和仓库解耦
 - 新增规则应说明它解决的误判或质量问题
-- 不降低证据、生命周期分类和七轮审阅要求
+- 保留证据和生命周期要求，以及 Deep study 的默认七轮审阅
 - 规则要能指导 Agent 做出决策，避免添加泛泛的教程内容
 - 改动应尽量小而明确，并补充对应文档
 - `references/report-template.md` 和 `references/seven-round-review.md` 是可分发 Skill 的组成部分，必须保留在 Skill 目录内
@@ -43,8 +44,7 @@ python scripts/validate_skill.py --smoke --smoke-shell bash
 
 ## Scripts
 
-- `scripts/install.ps1` supports Windows PowerShell, `-Agent codex|claude`, project/user scope, local source, remote Git ref, and safe `-Force` upgrades.
-- `scripts/install.sh` supports Linux/macOS, `--agent codex|claude`, project/user scope, local source, remote Git ref, and safe `--force` upgrades.
+- Both installers support `codex`, `claude`, `pi`, `workbuddy`, and `shared`, with project/user scope, local source, remote Git ref, and explicit force upgrades.
 - Remote installation requires an explicit ref and checks the Skill manifest before changing the destination.
 
 

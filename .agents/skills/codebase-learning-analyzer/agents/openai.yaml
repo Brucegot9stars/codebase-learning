@@ -1,4 +1,4 @@
 interface:
-  display_name: Codebase Learning Analyzer
-  short_description: Plan, analyze, classify legacy code, and cross-review a repository learning guide
-  default_prompt: First map this repository and create an analysis plan, then produce an evidence-backed learning guide. Classify active and deprecated code, use sub-agents where useful, and complete the seven-round cross-review protocol before reporting completion.
+  display_name: "Codebase Learning Analyzer"
+  short_description: "Understand repositories through source evidence"
+  default_prompt: "Use $codebase-learning-analyzer to explain what this repository implements and cite its main entry points."

@@ -18,9 +18,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from pathlib import Path
-from typing import Callable, Iterable
+from pathlib import Path, PureWindowsPath
+from typing import Iterable
+from urllib.parse import unquote
 
+SKILL_NAME = "codebase-learning-analyzer"
 REQUIRED_FILES = (
     "SKILL.md",
     "references/report-template.md",
@@ -28,14 +30,17 @@ REQUIRED_FILES = (
     "agents/openai.yaml",
 )
 SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$")
-NAME_RE = re.compile(r"^[a-z0-9-]{1,64}$")
-VERSION_RE = re.compile(r"(?m)^  version:\s*(\S+)\s*$")
 # Sensitive-looking tracked files. .env.example is explicitly allowed.
 SENSITIVE_RE = re.compile(
     r"(?:^|/)(?:\.env(?:\..+)?|id_rsa|id_dsa|id_ecdsa|.*\.(?:pem|key|p12|pfx)|secrets?\.[^/]+)$",
     re.IGNORECASE,
 )
-EVIDENCE_ID_RE = re.compile(r"\bE-\d{3,}\b")
+EVIDENCE_ID = r"E-[0-9]{3,}"
+EVIDENCE_ID_RE = re.compile(rf"\b{EVIDENCE_ID}\b")
+EVIDENCE_ROW_RE = re.compile(rf"^\s*\|?\s*(`?)({EVIDENCE_ID})\1\s*\|")
+TABLE_DIVIDER_RE = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$")
+FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+LINK_RE = re.compile(r'''\[[^\]]+\]\(\s*(?:<([^>]+)>|([^\s)]+))(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)''')
 
 PASS, FAIL, SKIP = "PASS", "FAIL", "SKIP"
 
@@ -61,24 +66,84 @@ class Result:
 
 
 def parse_frontmatter(text: str) -> dict[str, str]:
-    """Parse the simple two-field frontmatter used by Agent Skills."""
+    """Read the inline manifest fields used by this package."""
     lines = text.splitlines()
     if not lines or lines[0].strip() != "---":
         raise ValueError("missing opening '---' frontmatter delimiter")
     fields: dict[str, str] = {}
+    section = ""
     for line in lines[1:]:
         if line.strip() == "---":
             return fields
         match = re.match(r"^([A-Za-z_][A-Za-z0-9_]*):\s*(.*)$", line)
         if match:
-            fields[match.group(1)] = match.group(2).strip()
+            section, value = match.groups()
+            value = value.strip()
+            if section == "description" and re.fullmatch(r"[|>][1-9+-]{0,2}", value):
+                raise ValueError("description must be an inline scalar in this package")
+            fields[section] = value
+        elif section == "metadata":
+            match = re.fullmatch(r"  version:\s*(\S+)\s*", line)
+            if match:
+                fields["metadata.version"] = match.group(1)
     raise ValueError("missing closing '---' frontmatter delimiter")
+
+
+def unfenced_lines(text: str) -> Iterable[tuple[int, str]]:
+    """Preserve line numbers and table boundaries while ignoring fenced examples."""
+    marker = ""
+    for line_no, line in enumerate(text.splitlines(), 1):
+        match = FENCE_RE.match(line)
+        if marker:
+            if match and match[1].startswith(marker) and not match[2].strip():
+                marker = ""
+        elif match:
+            marker = match[1]
+        else:
+            yield line_no, line
+            continue
+        yield line_no, ""
+
+
+def is_packaged_file(skill: Path, path: Path) -> bool:
+    try:
+        resolved = path.resolve()
+        return skill in resolved.parents and resolved.is_file()
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
+def check_links(skill: Path, result: Result) -> None:
+    checked = 0
+    documents = [skill / "SKILL.md", *sorted((skill / "references").rglob("*.md"))]
+    for document in documents:
+        if not is_packaged_file(skill, document):
+            result.add(FAIL, f"Markdown file must resolve inside Skill: {document.relative_to(skill).as_posix()}")
+            continue
+        for line_no, line in unfenced_lines(document.read_text(encoding="utf-8", errors="replace")):
+            for angle_target, bare_target in LINK_RE.findall(line):
+                link = angle_target or bare_target
+                if re.match(r"^(?:https?://|mailto:|//)", link, re.IGNORECASE):
+                    continue
+                target = unquote(re.split(r"[#?]", link, maxsplit=1)[0])
+                if not target:
+                    continue
+                checked += 1
+                valid = (
+                    not Path(target).is_absolute()
+                    and not PureWindowsPath(target).anchor
+                    and is_packaged_file(skill, document.parent / target)
+                )
+                position = f"{document.relative_to(skill).as_posix()}:{line_no}"
+                result.add(PASS if valid else FAIL, f"link resolves inside Skill: {position} -> {target}")
+    if checked == 0:
+        result.add(SKIP, "no local Markdown links found in Skill instructions or references")
 
 
 def check_structure(repo: Path, skill: Path, result: Result) -> None:
     manifest = skill / "SKILL.md"
-    if not manifest.is_file():
-        result.add(FAIL, f"missing {manifest.relative_to(repo)}")
+    if not is_packaged_file(skill, manifest):
+        result.add(FAIL, f"missing or outside Skill: {manifest}")
         return
 
     text = manifest.read_text(encoding="utf-8", errors="replace")
@@ -90,38 +155,23 @@ def check_structure(repo: Path, skill: Path, result: Result) -> None:
 
     name = fm.get("name", "")
     description = fm.get("description", "")
-    result.add(PASS if name and NAME_RE.match(name) else FAIL,
-               f"frontmatter.name = {name!r} (lowercase/digits/hyphen, <=64)")
+    result.add(PASS if name == SKILL_NAME else FAIL,
+               f"frontmatter.name = {name!r} (expected {SKILL_NAME!r})")
     result.add(PASS if description and len(description) <= 1024 else FAIL,
                f"frontmatter.description length = {len(description)} (1..1024)")
     result.add(PASS if "Use when" in description or "use when" in description else SKIP,
                "description contains a 'Use when' trigger phrase")
 
-    version_match = VERSION_RE.search(text)
-    version = version_match.group(1) if version_match else ""
+    version = fm.get("metadata.version", "")
     result.add(PASS if SEMVER_RE.match(version) else FAIL,
                f"metadata.version = {version!r} (SemVer)")
 
     for rel in REQUIRED_FILES:
         path = skill / rel
-        result.add(PASS if path.is_file() else FAIL,
+        result.add(PASS if is_packaged_file(skill, path) else FAIL,
                    f"required file exists: {rel}")
 
-    # Reference links in SKILL.md must resolve to real files inside the Skill.
-    links = re.findall(r"\[[^\]]+\]\(([^)]+)\)", text)
-    checked = 0
-    for link in links:
-        target = link.split("#", 1)[0].split("?", 1)[0]
-        if not target or re.match(r"^[a-z]+://", target) or target.startswith("mailto:"):
-            continue
-        checked += 1
-        resolved = (skill / target).resolve()
-        inside = resolved == skill.resolve() or skill.resolve() in resolved.parents
-        result.add(PASS if resolved.is_file() and inside else FAIL,
-                   f"link resolves inside Skill: {target}")
-
-    if checked == 0:
-        result.add(SKIP, "no local markdown links found in SKILL.md")
+    check_links(skill, result)
 
     changelog = repo / "CHANGELOG.md"
     if not changelog.is_file():
@@ -135,19 +185,21 @@ def check_structure(repo: Path, skill: Path, result: Result) -> None:
                    f"CHANGELOG.md contains an exact '## {version}' section")
 
 
-def check_evidence(repo: Path, skill: Path, result: Result) -> None:
+def check_evidence(report_dir: Path, skill: Path, result: Result, *, required: bool = False) -> None:
     """Verify report evidence IDs resolve, and the template exposes an ID column."""
     template = skill / "references" / "report-template.md"
-    if template.is_file():
+    if is_packaged_file(skill, template):
         content = template.read_text(encoding="utf-8", errors="replace")
         result.add(PASS if "Evidence ID" in content else FAIL,
                    "report template declares an Evidence ID column")
         result.add(PASS if "Reachability" in content else FAIL,
                    "report template declares a Reachability column")
 
-    report_dir = repo / "docs" / "codebase-learning"
     if not report_dir.is_dir():
-        result.add(SKIP, "no generated report directory; evidence reference check skipped")
+        if required or report_dir.exists():
+            result.add(FAIL, f"report directory not found: {report_dir}")
+        else:
+            result.add(SKIP, "no generated report directory; evidence reference check skipped")
         return
 
     index = report_dir / "evidence-index.md"
@@ -155,17 +207,40 @@ def check_evidence(repo: Path, skill: Path, result: Result) -> None:
         result.add(FAIL, "report directory exists but evidence-index.md is missing")
         return
 
-    defined = set(EVIDENCE_ID_RE.findall(index.read_text(encoding="utf-8", errors="replace")))
+    defined: dict[str, int] = {}
+    duplicates: list[str] = []
+    in_table = False
+    previous = ""
+    for line_no, line in unfenced_lines(index.read_text(encoding="utf-8", errors="replace")):
+        if TABLE_DIVIDER_RE.fullmatch(line):
+            header_row = previous.lstrip()
+            if header_row.startswith("|"):
+                header_row = header_row[1:]
+            first_cell, separator, _ = header_row.partition("|")
+            label = " ".join(first_cell.strip().strip("`").casefold().split())
+            in_table = bool(separator) and label in {"id", "evidence id", "证据 id", "证据id", "证据编号"}
+        elif "|" not in line:
+            in_table = False
+        elif in_table and (match := EVIDENCE_ROW_RE.match(line)):
+            evidence_id = match[2]
+            if evidence_id in defined:
+                duplicates.append(f"{evidence_id} (lines {defined[evidence_id]} and {line_no})")
+            else:
+                defined[evidence_id] = line_no
+        previous = line
     result.add(PASS if defined else FAIL,
                f"evidence index defines {len(defined)} evidence ID(s)")
+    if duplicates:
+        result.add(FAIL, "duplicate evidence IDs in evidence-index.md: " + ", ".join(duplicates[:8]))
 
     dangling: list[str] = []
     for doc in sorted(report_dir.rglob("*.md")):
         if doc == index:
             continue
-        for eid in EVIDENCE_ID_RE.findall(doc.read_text(encoding="utf-8", errors="replace")):
-            if eid not in defined:
-                dangling.append(f"{doc.relative_to(repo)}:{eid}")
+        for line_no, line in unfenced_lines(doc.read_text(encoding="utf-8", errors="replace")):
+            for eid in EVIDENCE_ID_RE.findall(line):
+                if eid not in defined:
+                    dangling.append(f"{doc.relative_to(report_dir).as_posix()}:{line_no} ({eid})")
     if dangling:
         result.add(FAIL, "dangling evidence ID references: " + ", ".join(dangling[:8]))
     else:
@@ -176,28 +251,47 @@ def iter_tracked_or_present(repo: Path) -> Iterable[Path]:
     """Yield candidate files: git-tracked when available, otherwise all files."""
     try:
         proc = subprocess.run(
-            ["git", "ls-files"], cwd=str(repo), capture_output=True, text=True, timeout=20
+            ["git", "ls-files", "-z", "--"], cwd=repo, capture_output=True, timeout=20
         )
-        if proc.returncode == 0 and proc.stdout.strip():
-            for line in proc.stdout.splitlines():
-                path = repo / line
-                if path.is_file():
-                    yield path
+        if proc.returncode == 0:
+            for name in proc.stdout.split(b"\0"):
+                if name:
+                    yield Path(os.fsdecode(name))
             return
     except (OSError, subprocess.SubprocessError):
         pass
     for path in repo.rglob("*"):
         if path.is_file() and ".git" not in path.parts:
-            yield path
+            yield path.relative_to(repo)
 
 
 def check_secrets(repo: Path, result: Result) -> None:
-    hits = [str(p.relative_to(repo)) for p in iter_tracked_or_present(repo)
-            if SENSITIVE_RE.search(str(p)) and p.name != ".env.example"]
+    hits: list[str] = []
+    for path in iter_tracked_or_present(repo):
+        name = path.as_posix()
+        if path.name != ".env.example" and SENSITIVE_RE.search(name):
+            hits.append(name)
     if hits:
         result.add(FAIL, "sensitive-looking files present: " + ", ".join(hits[:8]))
     else:
-        result.add(PASS, "no sensitive-looking tracked files")
+        result.add(PASS, "no sensitive-looking filenames found")
+
+
+def find_bash() -> str | None:
+    bash = shutil.which("bash")
+    if os.name != "nt":
+        return bash
+    if bash:
+        system_root = Path(os.environ.get("SystemRoot", r"C:\Windows")).resolve()
+        if system_root not in Path(bash).resolve().parents:
+            return bash
+    # The system Bash launcher targets WSL, which uses a different path namespace.
+    git = shutil.which("git")
+    if git:
+        git_bash = Path(git).resolve().parent.parent / "bin" / "bash.exe"
+        if git_bash.is_file():
+            return str(git_bash)
+    return None
 
 
 def check_smoke(repo: Path, skill: Path, shell: str, result: Result) -> None:
@@ -210,52 +304,79 @@ def check_smoke(repo: Path, skill: Path, shell: str, result: Result) -> None:
     if shell == "powershell":
         exe = shutil.which("pwsh") or shutil.which("powershell")
         if not exe:
-            result.add(SKIP, "PowerShell not available; smoke test skipped")
+            result.add(FAIL, "PowerShell not available for the requested smoke test")
             return
         command = [exe, "-NoProfile", "-ExecutionPolicy", "Bypass",
                    "-File", str(script), "-Source", str(skill),
                    "-Agent", "codex", "-Scope", "Project", "-Dest"]
     else:
-        exe = shutil.which("bash")
+        exe = find_bash()
         if not exe:
-            result.add(SKIP, "bash not available; smoke test skipped")
+            result.add(FAIL, "bash not available for the requested smoke test")
             return
-        command = [exe, str(script), "--source", str(skill),
+        command = [exe, script.as_posix(), "--source", skill.as_posix(),
                    "--agent", "codex", "--project", "--dest"]
 
-    tmp_root = Path(tempfile.mkdtemp(prefix="codebase-skill-smoke-"))
+    env = os.environ.copy()
+    env.pop("CODEBASE_LEARNING_REPO_URL", None)
     try:
-        dest = tmp_root / "skills"
-        proc = subprocess.run(command + [str(dest)], capture_output=True,
-                              text=True, timeout=120)
-        result.add(PASS if proc.returncode == 0 else FAIL,
-                   f"install ({shell}) exit code = {proc.returncode}")
-        if proc.returncode != 0:
-            result.add(FAIL, f"install stderr: {proc.stderr.strip()[:300]}")
+        with tempfile.TemporaryDirectory(prefix="codebase-skill-smoke-") as tmp:
+            dest = Path(tmp) / "nested project" / "skills"
+            command.append(str(dest) if shell == "powershell" else dest.as_posix())
+            proc = subprocess.run(command, capture_output=True, env=env, timeout=120)
+            result.add(PASS if proc.returncode == 0 else FAIL,
+                       f"install ({shell}) into a nested destination: exit {proc.returncode}")
+            if proc.returncode != 0:
+                diagnostics = (proc.stderr or proc.stdout).decode("utf-8", errors="backslashreplace")
+                result.add(FAIL, f"install output: {diagnostics.strip()[:300]}")
+                return
 
-        target = dest / "codebase-learning-analyzer"
-        result.add(PASS if (target / "SKILL.md").is_file() else FAIL,
-                   "installed Skill contains SKILL.md")
-        residue = [p.name for p in dest.glob(".codebase-*")]
-        result.add(PASS if not residue else FAIL,
-                   f"no stage/backup residue after install: {residue or 'none'}")
+            target = dest / SKILL_NAME
+            manifest = target / "SKILL.md"
+            expected_manifest = (skill / "SKILL.md").read_bytes()
+            installed = manifest.is_file() and manifest.read_bytes() == expected_manifest
+            result.add(PASS if installed else FAIL, "installed SKILL.md matches the source")
+            if not installed:
+                return
+            residue = list(dest.glob(".codebase-*"))
+            result.add(PASS if not residue else FAIL, "first install leaves no stage or backup")
 
-        # Second install without --force must be rejected with a non-zero code.
-        proc2 = subprocess.run(command + [str(dest)], capture_output=True,
-                               text=True, timeout=120)
-        result.add(PASS if proc2.returncode != 0 else FAIL,
-                   f"reinstall without --force rejected (exit {proc2.returncode})")
-    except subprocess.SubprocessError as exc:
+            marker = target / ".smoke-local-change"
+            old_content = b"previous installation"
+            marker.write_bytes(old_content)
+            repeated = subprocess.run(command, capture_output=True, env=env, timeout=120)
+            unchanged = (
+                marker.is_file() and marker.read_bytes() == old_content
+                and manifest.is_file() and manifest.read_bytes() == expected_manifest
+            )
+            collision = b"Skill already exists" in repeated.stdout + repeated.stderr
+            rejected = repeated.returncode == 1 and collision and unchanged and not list(dest.glob(".codebase-*"))
+            result.add(PASS if rejected else FAIL,
+                       f"reinstall without force reports an existing Skill and preserves the target (exit {repeated.returncode})")
+
+            force = "-Force" if shell == "powershell" else "--force"
+            upgraded = subprocess.run(command + [force], capture_output=True, env=env, timeout=120)
+            backups = list(dest.glob(".codebase-backup*"))
+            preserved = False
+            if len(backups) == 1:
+                backup_marker = backups[0] / marker.name
+                preserved = backup_marker.is_file() and backup_marker.read_bytes() == old_content
+            replaced = manifest.is_file() and manifest.read_bytes() == expected_manifest and not marker.exists()
+            residue = [path for path in dest.glob(".codebase-*") if path not in backups]
+            passed = upgraded.returncode == 0 and replaced and preserved and not residue
+            result.add(PASS if passed else FAIL,
+                       f"forced upgrade replaces the target, preserves its backup and clears the stage and lock (exit {upgraded.returncode})")
+    except (OSError, subprocess.SubprocessError) as exc:
         result.add(FAIL, f"smoke test execution error: {exc}")
-    finally:
-        shutil.rmtree(tmp_root, ignore_errors=True)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    default_skill = Path(__file__).resolve().parent.parent / ".agents" / "skills" / "codebase-learning-analyzer"
+    default_skill = Path(__file__).resolve().parent.parent / ".agents" / "skills" / SKILL_NAME
     parser.add_argument("--skill", type=Path, default=default_skill,
                         help="Path to the Skill package directory")
+    parser.add_argument("--report-dir", type=Path,
+                        help="Validate this generated report directory instead of docs/codebase-learning")
     parser.add_argument("--smoke", action="store_true",
                         help="Also run an isolated install smoke test")
     parser.add_argument("--smoke-shell", choices=("bash", "powershell"), default="bash",
@@ -263,7 +384,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     skill = args.skill.resolve()
-    repo = skill.parent.parent.parent if skill.parts[-2:] == ("skills", "codebase-learning-analyzer") else Path.cwd().resolve()
+    repo = skill.parents[2] if skill.parts[-3:] == (".agents", "skills", SKILL_NAME) else Path.cwd().resolve()
     if not skill.is_dir():
         print(f"ERROR: Skill directory not found: {skill}", file=sys.stderr)
         return 2
@@ -272,7 +393,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Validating Skill: {skill}")
     print(f"Repository root:  {repo}\n")
     check_structure(repo, skill, result)
-    check_evidence(repo, skill, result)
+    report_dir = args.report_dir.resolve() if args.report_dir else repo / "docs" / "codebase-learning"
+    check_evidence(report_dir, skill, result, required=args.report_dir is not None)
     check_secrets(repo, result)
     if args.smoke:
         check_smoke(repo, skill, args.smoke_shell, result)

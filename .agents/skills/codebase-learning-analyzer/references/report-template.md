@@ -2,6 +2,10 @@
 
 Use this as a structure, not as a reason to invent content. Remove sections that have no relevance and explicitly say when a requested area has no implementation evidence.
 
+## Report sets
+
+A saved Survey or Focused topic report may be a single document with evidence and scope. For a Deep study report set, use `00-summary.md`, the applicable numbered topic reports, `analysis-plan.md`, `evidence-index.md`, `code-lifecycle.md`, and `review-log.md`. Add diagrams where relevant. Use `docs/codebase-learning/` unless a different path was requested. If working-tree changes were included, note this in the scope so the analyzed commit is not mistaken for an exact snapshot.
+
 ## `00-summary.md`
 
 Start the file with this front matter so a reader can tell whether the report is stale:
@@ -99,7 +103,7 @@ Use one row per material claim:
 Rules:
 
 - Evidence paths must be repository-relative and reproducible. Prefer a stable symbol name; add `#Lx-Ly` line anchors when available.
-- Every `E-xxx` referenced in a report section must have a row in this index. The index may contain rows not referenced by a section.
+- Use a Markdown table whose first column is `ID` or `Evidence ID`. Give each `E-xxx` one row. Every ID referenced by a report section must resolve to that row. The index may contain rows not referenced by a section.
 - Prefer symbols, tests, config keys, route names, metric names, and log messages as anchors.
 - Never paste secrets or whole sensitive files.
 - If a claim is based on absence, record the search scope and tools used; absence is not proof unless the scope is bounded.

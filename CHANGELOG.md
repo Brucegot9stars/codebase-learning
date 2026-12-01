@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Route quick and focused requests to an evidence-linked answer by default. Preserve the complete report and seven-round review in Deep study.
+- Provide project and user installation profiles for Claude Code, Codex, Pi, and WorkBuddy from one portable Skill package.
+- Fix Bash destination resolution for missing parent directories, report the effective installation scope, and guard shared destinations against concurrent installs.
+- Validate evidence definitions and duplicate IDs in report tables. Support explicit report directories and Windows-safe subprocess output and Git paths.
+- Exercise the installers and validator across Linux, macOS, and Windows in CI.
+
 ## 1.1.0 - 2026-12-01
 
 - Add `scripts/validate_skill.py`: standard-library validation of frontmatter, required files, reference links, evidence contract, version consistency and sensitive filenames, plus an isolated install smoke test (`--smoke`).
