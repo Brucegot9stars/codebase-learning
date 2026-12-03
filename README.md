@@ -34,9 +34,11 @@ bash scripts/install.sh --source . --agent codex --user
 | Focused topic | 只分析这个项目的启动和可观测性 | 指定专题的证据、运行链路和待验证项 |
 | Deep study | 生成完整代码学习报告和学习路线 | `docs/codebase-learning/` 下的一套报告 |
 
+例如，问「我刚接手这个模块，只有 15 分钟。带我从入口走完一次请求，并给我一个自测」，即可按时间和经验获得一条带源码链接的导读。已有学习笔记时，可以指定原先阅读的提交，请 Skill 找出需要重新验证的路径，并给出下一步。
+
 完整报告覆盖架构、设计模式、算法、性能、故障与安全、可观测性、测试质量和学习路线。每项重要结论通过 `Evidence ID` 指向源码、配置或测试，分别标注生命周期、可达性和置信度。实际行为、静态推断和待验证假设在报告中各有标记。[报告示例](docs/output-example.md)
 
-Deep study 默认执行七轮审阅。支持且允许委派的会话每轮安排两个独立审阅者，其他会话由主 Agent 自检并记录方式。审阅深度随模式调整。[审阅协议](.agents/skills/codebase-learning-analyzer/references/seven-round-review.md)
+Deep study 默认覆盖七个审阅视角，共用同一组证据的检查可以合并。允许委派时，优先独立复核有争议、难以确认或影响较大的结论。执行方式会记录在审阅日志中。[审阅协议](.agents/skills/codebase-learning-analyzer/references/seven-round-review.md)
 
 ## 仓库目录
 
@@ -61,5 +63,7 @@ python scripts/validate_skill.py
 ```
 
 带安装冒烟的命令见 [贡献指南](CONTRIBUTING.md)。版本来自 `SKILL.md` 的 `metadata.version`，GitHub 与 SkillHub 的发布步骤见 [版本管理](docs/versioning.md)。
+
+可用 `python scripts/validate_skill.py --report-dir <报告目录> --source-root <被分析的源码目录>` 核对证据 ID、文件路径和行号。比较教学效果时，使用[学习任务评测](docs/learning-evaluation.md)。
 
 多 Agent 的设计取舍、开源参考和验证范围记录在 [可移植性评审](docs/improvement/03-portability-review.md)。

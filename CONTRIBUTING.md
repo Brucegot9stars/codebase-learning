@@ -7,6 +7,7 @@
 ```powershell
 python scripts/validate_skill.py
 python -m unittest discover -s tests
+python -m unittest discover -s tests/fixtures/learning
 ```
 
 加上安装冒烟测试（需要 bash 或 PowerShell）：
@@ -36,7 +37,8 @@ python scripts/validate_skill.py --smoke --smoke-shell bash
 
 - 保持 Skill 与具体语言、框架和仓库解耦
 - 新增规则应说明它解决的误判或质量问题
-- 保留证据和生命周期要求，以及 Deep study 的默认七轮审阅
+- 保留证据和生命周期要求，以及 Deep study 的七个默认审阅视角
+- 改变学习工作流时，按[学习任务评测](docs/learning-evaluation.md)重跑受影响的场景
 - 规则要能指导 Agent 做出决策，避免添加泛泛的教程内容
 - 改动应尽量小而明确，并补充对应文档
 - `references/report-template.md` 和 `references/seven-round-review.md` 是可分发 Skill 的组成部分，必须保留在 Skill 目录内

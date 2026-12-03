@@ -34,7 +34,7 @@ Codebase Learning Analyzer 的目标是把代码阅读过程变成一个可追�
 
 ### 审阅是质量门槛
 
-Deep study 默认执行七轮审阅，并在 `review-log.md` 记录证据、裁决、修正和验证。Survey 默认核对关键事实，Focused topic 按主题选择相关轮次。独立审阅依赖宿主的委派能力和权限。主 Agent 执行的复核会标记为自检。
+Deep study 默认覆盖七个审阅视角，允许合并共用证据的检查，并在 `review-log.md` 记录覆盖范围、裁决和验证。Survey 默认核对关键事实，Focused topic 按主题选择相关视角。独立审阅依赖宿主的委派能力和权限，优先用于风险或不确定性高的结论。主 Agent 执行的复核会标记为自检。
 
 ### 一份可分发的 Skill 源码
 

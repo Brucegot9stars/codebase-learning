@@ -4,7 +4,7 @@ Use this as a structure, not as a reason to invent content. Remove sections that
 
 ## Report sets
 
-A saved Survey or Focused topic report may be a single document with evidence and scope. For a Deep study report set, use `00-summary.md`, the applicable numbered topic reports, `analysis-plan.md`, `evidence-index.md`, `code-lifecycle.md`, and `review-log.md`. Add diagrams where relevant. Use `docs/codebase-learning/` unless a different path was requested. If working-tree changes were included, note this in the scope so the analyzed commit is not mistaken for an exact snapshot.
+A saved Survey or Focused topic can be a single document. Cite evidence inline and include the scope there. Use evidence IDs and a separate index when delivering a report set. For a Deep study report set, use `00-summary.md`, the applicable numbered topic reports, `analysis-plan.md`, `evidence-index.md`, `code-lifecycle.md`, and `review-log.md`. Add diagrams where relevant. Use `docs/codebase-learning/` unless a different path was requested. If working-tree changes were included, note this in the scope so the analyzed commit is not mistaken for an exact snapshot.
 
 ## `00-summary.md`
 
@@ -15,6 +15,7 @@ Start the file with this front matter so a reader can tell whether the report is
 analyzed_commit: <git commit SHA or "unknown">
 skill_version: <version from SKILL.md>
 generated_at: <ISO 8601 timestamp>
+worktree: <clean | changes included | changes excluded | unknown>
 ---
 ```
 
@@ -24,14 +25,14 @@ generated_at: <ISO 8601 timestamp>
 4. **最值得警惕的 3–7 个风险**
 5. **架构速览**
 6. **关键运行链路**
-7. **可观测性速览**
-8. **推荐阅读顺序**
+7. **可观测性速览**（与学习目标相关时）
+8. **推荐阅读顺序与下一步**（入口、要看的现象和自测）
 9. **需要运行验证的假设**
 10. **报告范围和限制**
 
 ## Topic document structure
 
-For each topic document, use:
+For each topic document, adapt the structure below. Omit the Evidence ID column for a standalone brief.
 
 ```markdown
 # 标题
@@ -43,7 +44,7 @@ For each topic document, use:
 | 结论 | Evidence ID | 证据 | 为什么值得学习/关注 | 置信度 | 如何验证 |
 |---|---|---|---|---|---|
 
-Every material finding MUST carry an `Evidence ID` (for example `E-012`) that resolves to a row in `evidence-index.md`. Do not emit a finding without an ID.
+In a report set, give every material finding an `Evidence ID` (for example `E-012`) that resolves to a row in `evidence-index.md`. In a standalone brief, use an inline source anchor.
 
 ## 逐项分析
 
@@ -102,7 +103,7 @@ Use one row per material claim:
 
 Rules:
 
-- Evidence paths must be repository-relative and reproducible. Prefer a stable symbol name; add `#Lx-Ly` line anchors when available.
+- Evidence paths must be repository-relative and reproducible. Use a single literal file path in the `Evidence anchor` cell, optionally followed by `#Lx` or `#Lx-Ly`. Put the stable symbol or config key in its own cell. Cite additional supporting files in the finding or index them separately. For runtime observations, anchor to the relevant source, test, config, or saved observation and describe the execution conditions separately.
 - Use a Markdown table whose first column is `ID` or `Evidence ID`. Give each `E-xxx` one row. Every ID referenced by a report section must resolve to that row. The index may contain rows not referenced by a section.
 - Prefer symbols, tests, config keys, route names, metric names, and log messages as anchors.
 - Never paste secrets or whole sensitive files.

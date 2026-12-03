@@ -1,0 +1,6 @@
+{
+  "profiles": {
+    "local": "preview",
+    "review": "audit"
+  }
+}

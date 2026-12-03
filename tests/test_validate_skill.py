@@ -77,6 +77,63 @@ class ValidatorTests(unittest.TestCase):
 
         self.assertEqual(failures, ["dangling evidence ID references: topic.md:1 (E-003)"])
 
+    def test_evidence_checks_real_paths_and_optional_line_ranges(self):
+        self.write("snapshot/空间 with spaces/start.py", "one\ntwo\nlast")
+        self.write(
+            "reports/evidence-index.md",
+            "| ID | Claim | 证据锚点 |\n|---|---|---|\n"
+            "| E-001 | Escaped \\| separator | `空间 with spaces/start.py#L2-L3` |\n"
+            "| E-002 | File anchor | `空间 with spaces/start.py` |\n",
+        )
+        self.write("reports/flow.md", "Follow E-001 and E-002.\n")
+        result = validate_skill.Result()
+        validate_skill.check_evidence(
+            self.report, self.skill, result, source_root=self.root / "snapshot",
+        )
+        self.assertFalse(result.failed, result.items)
+        self.assertIn((validate_skill.PASS, "verified 2 source evidence anchor(s)"), result.items)
+
+    def test_evidence_rejects_unresolvable_source_anchors(self):
+        self.write("snapshot/start.py", "one\ntwo\n")
+        self.write("outside.txt", "outside\n")
+        cases = {
+            "missing.py#L1": "source file does not exist",
+            "start.py#L3": "line range exceeds",
+            "start.py#L2-L1": "line range ends before",
+            "start.py#L0": "expected #Lx",
+            "../outside.txt": "expected a repository-relative file path",
+            "D:/outside.txt": "expected a repository-relative file path",
+            ".env.local#L1": "sensitive-looking source path",
+            "": "expected a repository-relative file path",
+        }
+        for anchor, message in cases.items():
+            with self.subTest(anchor=anchor):
+                self.write(
+                    "reports/evidence-index.md",
+                    f"| ID | Evidence anchor |\n|---|---|\n| E-001 | `{anchor}` |\n",
+                )
+                result = validate_skill.Result()
+                validate_skill.check_evidence(
+                    self.report, self.skill, result, source_root=self.root / "snapshot",
+                )
+                failures = [text for status, text in result.items if status == validate_skill.FAIL]
+                self.assertEqual(len(failures), 1, result.items)
+                self.assertIn(f"evidence-index.md:3 (E-001): {message}", failures[0])
+
+    def test_evidence_rejects_links_to_files_outside_source_root(self):
+        self.write("outside.txt", "outside\n")
+        source = self.root / "snapshot"
+        source.mkdir()
+        try:
+            (source / "link.txt").symlink_to(self.root / "outside.txt")
+        except OSError as error:
+            self.skipTest(f"filesystem does not allow creating symlinks: {error}")
+
+        self.assertEqual(
+            validate_skill.check_anchor("link.txt#L1", source),
+            "path cannot be resolved inside the source checkout",
+        )
+
     def test_version_only_comes_from_metadata_in_frontmatter(self):
         contents = "---\nname: test\nunrelated:\n  version: 1.1.1\n---\n  version: 1.2.3\n"
         self.assertNotIn("metadata.version", validate_skill.parse_frontmatter(contents))

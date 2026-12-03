@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 1.2.0-rc.1 - 2026-12-03
+
+- Add task-adapted guided reading, self-checks, and evidence-driven continuation across revisions.
+- Make discovery robust to stale graphs, conditional dispatch, and limited host tooling.
+- Preserve all seven Deep study review perspectives and allocate independent review to material uncertainties and impact.
+- Validate report evidence paths and line ranges against the selected source checkout.
+
 - Route quick and focused requests to an evidence-linked answer by default. Preserve the complete report and seven-round review in Deep study.
 - Provide project and user installation profiles for Claude Code, Codex, Pi, and WorkBuddy from one portable Skill package.
 - Fix Bash destination resolution for missing parent directories, report the effective installation scope, and guard shared destinations against concurrent installs.

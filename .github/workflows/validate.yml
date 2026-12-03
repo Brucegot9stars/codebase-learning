@@ -28,6 +28,8 @@ jobs:
           python-version: '3.x'
       - name: Run regression tests
         run: python -m unittest discover -s tests
+      - name: Verify learning fixture behavior
+        run: python -m unittest discover -s tests/fixtures/learning
       - name: Validate package and installer
         run: python scripts/validate_skill.py --smoke --smoke-shell ${{ matrix.installer }}
       - name: Check Bash syntax

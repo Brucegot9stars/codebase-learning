@@ -38,6 +38,7 @@ SENSITIVE_RE = re.compile(
 EVIDENCE_ID = r"E-[0-9]{3,}"
 EVIDENCE_ID_RE = re.compile(rf"\b{EVIDENCE_ID}\b")
 EVIDENCE_ROW_RE = re.compile(rf"^\s*\|?\s*(`?)({EVIDENCE_ID})\1\s*\|")
+ANCHOR_LINE_RE = re.compile(r"L([1-9][0-9]*)(?:-L([1-9][0-9]*))?")
 TABLE_DIVIDER_RE = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$")
 FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 LINK_RE = re.compile(r'''\[[^\]]+\]\(\s*(?:<([^>]+)>|([^\s)]+))(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)''')
@@ -185,8 +186,53 @@ def check_structure(repo: Path, skill: Path, result: Result) -> None:
                    f"CHANGELOG.md contains an exact '## {version}' section")
 
 
-def check_evidence(report_dir: Path, skill: Path, result: Result, *, required: bool = False) -> None:
-    """Verify report evidence IDs resolve, and the template exposes an ID column."""
+def table_cells(line: str) -> list[str]:
+    return [cell.strip().strip("`") for cell in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
+
+
+def check_anchor(anchor: str, root: Path) -> str | None:
+    """Return the reason a literal evidence anchor cannot be verified."""
+    raw_path, fragment, raw_lines = anchor.partition("#")
+    path = PureWindowsPath(raw_path)
+    if not raw_path or path.anchor or ".." in path.parts or ":" in raw_path or "\\" in raw_path:
+        return "expected a repository-relative file path"
+    line_range = ANCHOR_LINE_RE.fullmatch(raw_lines) if fragment else None
+    if fragment and not line_range:
+        return "expected #Lx or #Lx-Ly"
+
+    try:
+        source = (root / raw_path).resolve()
+        relative = source.relative_to(root)
+    except (OSError, ValueError, RuntimeError):
+        return "path cannot be resolved inside the source checkout"
+    if SENSITIVE_RE.search(relative.as_posix()) and source.name != ".env.example":
+        return "sensitive-looking source path"
+    if not source.is_file():
+        return "source file does not exist in the selected checkout"
+    if not line_range:
+        return None
+
+    try:
+        first = int(line_range[1])
+        last = int(line_range[2] or line_range[1])
+    except ValueError:
+        return "invalid line number"
+    if last < first:
+        return "line range ends before it starts"
+    try:
+        with source.open(encoding="utf-8", errors="replace") as lines:
+            if any(number == last for number, _ in enumerate(lines, 1)):
+                return None
+    except OSError:
+        return "source file cannot be read"
+    return "line range exceeds the source file"
+
+
+def check_evidence(
+    report_dir: Path, skill: Path, result: Result, *,
+    required: bool = False, source_root: Path | None = None,
+) -> None:
+    """Verify evidence IDs and, when available, their source anchors."""
     template = skill / "references" / "report-template.md"
     if is_packaged_file(skill, template):
         content = template.read_text(encoding="utf-8", errors="replace")
@@ -209,16 +255,20 @@ def check_evidence(report_dir: Path, skill: Path, result: Result, *, required: b
 
     defined: dict[str, int] = {}
     duplicates: list[str] = []
+    anchor_errors: list[str] = []
+    checked_anchors = 0
+    unchecked_rows = 0
     in_table = False
+    anchor_column = None
     previous = ""
     for line_no, line in unfenced_lines(index.read_text(encoding="utf-8", errors="replace")):
         if TABLE_DIVIDER_RE.fullmatch(line):
-            header_row = previous.lstrip()
-            if header_row.startswith("|"):
-                header_row = header_row[1:]
-            first_cell, separator, _ = header_row.partition("|")
-            label = " ".join(first_cell.strip().strip("`").casefold().split())
-            in_table = bool(separator) and label in {"id", "evidence id", "证据 id", "证据id", "证据编号"}
+            headers = [" ".join(cell.casefold().split()) for cell in table_cells(previous)]
+            in_table = len(headers) > 1 and headers[0] in {"id", "evidence id", "证据 id", "证据id", "证据编号"}
+            anchor_column = next(
+                (i for i, label in enumerate(headers) if label in {"evidence anchor", "anchor", "证据锚点"}),
+                None,
+            )
         elif "|" not in line:
             in_table = False
         elif in_table and (match := EVIDENCE_ROW_RE.match(line)):
@@ -227,11 +277,26 @@ def check_evidence(report_dir: Path, skill: Path, result: Result, *, required: b
                 duplicates.append(f"{evidence_id} (lines {defined[evidence_id]} and {line_no})")
             else:
                 defined[evidence_id] = line_no
+            if source_root is not None and anchor_column is not None:
+                cells = table_cells(line)
+                anchor = cells[anchor_column] if len(cells) > anchor_column else ""
+                reason = check_anchor(anchor, source_root)
+                checked_anchors += 1
+                if reason:
+                    anchor_errors.append(f"evidence-index.md:{line_no} ({evidence_id}): {reason}")
+            else:
+                unchecked_rows += 1
         previous = line
     result.add(PASS if defined else FAIL,
                f"evidence index defines {len(defined)} evidence ID(s)")
     if duplicates:
         result.add(FAIL, "duplicate evidence IDs in evidence-index.md: " + ", ".join(duplicates[:8]))
+    if anchor_errors:
+        result.add(FAIL, "invalid source evidence anchors: " + ", ".join(anchor_errors[:8]))
+    elif checked_anchors:
+        result.add(PASS, f"verified {checked_anchors} source evidence anchor(s)")
+    if unchecked_rows:
+        result.add(SKIP, f"{unchecked_rows} evidence row(s) without a source root or anchor column")
 
     dangling: list[str] = []
     for doc in sorted(report_dir.rglob("*.md")):
@@ -319,7 +384,17 @@ def check_smoke(repo: Path, skill: Path, shell: str, result: Result) -> None:
 
     env = os.environ.copy()
     env.pop("CODEBASE_LEARNING_REPO_URL", None)
+
+    def package_files(root: Path) -> dict[Path, bytes]:
+        root = root.resolve()
+        return {
+            path.relative_to(root): path.read_bytes()
+            for path in root.rglob("*")
+            if is_packaged_file(root, path)
+        }
+
     try:
+        expected_files = package_files(skill)
         with tempfile.TemporaryDirectory(prefix="codebase-skill-smoke-") as tmp:
             dest = Path(tmp) / "nested project" / "skills"
             command.append(str(dest) if shell == "powershell" else dest.as_posix())
@@ -332,10 +407,8 @@ def check_smoke(repo: Path, skill: Path, shell: str, result: Result) -> None:
                 return
 
             target = dest / SKILL_NAME
-            manifest = target / "SKILL.md"
-            expected_manifest = (skill / "SKILL.md").read_bytes()
-            installed = manifest.is_file() and manifest.read_bytes() == expected_manifest
-            result.add(PASS if installed else FAIL, "installed SKILL.md matches the source")
+            installed = package_files(target) == expected_files
+            result.add(PASS if installed else FAIL, "installed Skill files match the source package")
             if not installed:
                 return
             residue = list(dest.glob(".codebase-*"))
@@ -345,10 +418,7 @@ def check_smoke(repo: Path, skill: Path, shell: str, result: Result) -> None:
             old_content = b"previous installation"
             marker.write_bytes(old_content)
             repeated = subprocess.run(command, capture_output=True, env=env, timeout=120)
-            unchanged = (
-                marker.is_file() and marker.read_bytes() == old_content
-                and manifest.is_file() and manifest.read_bytes() == expected_manifest
-            )
+            unchanged = package_files(target) == {**expected_files, Path(marker.name): old_content}
             collision = b"Skill already exists" in repeated.stdout + repeated.stderr
             rejected = repeated.returncode == 1 and collision and unchanged and not list(dest.glob(".codebase-*"))
             result.add(PASS if rejected else FAIL,
@@ -361,7 +431,7 @@ def check_smoke(repo: Path, skill: Path, shell: str, result: Result) -> None:
             if len(backups) == 1:
                 backup_marker = backups[0] / marker.name
                 preserved = backup_marker.is_file() and backup_marker.read_bytes() == old_content
-            replaced = manifest.is_file() and manifest.read_bytes() == expected_manifest and not marker.exists()
+            replaced = package_files(target) == expected_files
             residue = [path for path in dest.glob(".codebase-*") if path not in backups]
             passed = upgraded.returncode == 0 and replaced and preserved and not residue
             result.add(PASS if passed else FAIL,
@@ -377,6 +447,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="Path to the Skill package directory")
     parser.add_argument("--report-dir", type=Path,
                         help="Validate this generated report directory instead of docs/codebase-learning")
+    parser.add_argument("--source-root", type=Path,
+                        help="Source checkout to validate evidence against (default: this repository)")
     parser.add_argument("--smoke", action="store_true",
                         help="Also run an isolated install smoke test")
     parser.add_argument("--smoke-shell", choices=("bash", "powershell"), default="bash",
@@ -394,7 +466,10 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Repository root:  {repo}\n")
     check_structure(repo, skill, result)
     report_dir = args.report_dir.resolve() if args.report_dir else repo / "docs" / "codebase-learning"
-    check_evidence(report_dir, skill, result, required=args.report_dir is not None)
+    source_root = args.source_root.resolve() if args.source_root else repo
+    if not source_root.is_dir():
+        parser.error(f"source checkout is not a directory: {source_root}")
+    check_evidence(report_dir, skill, result, required=args.report_dir is not None, source_root=source_root)
     check_secrets(repo, result)
     if args.smoke:
         check_smoke(repo, skill, args.smoke_shell, result)

@@ -1,4 +1,4 @@
 interface:
   display_name: "Codebase Learning Analyzer"
-  short_description: "Understand repositories through source evidence"
-  default_prompt: "Use $codebase-learning-analyzer to explain what this repository implements and cite its main entry points."
+  short_description: "Learn a repository by tracing real code paths"
+  default_prompt: "Use $codebase-learning-analyzer to guide me through one core flow of this repository. Link the key source and end with a short self-check."

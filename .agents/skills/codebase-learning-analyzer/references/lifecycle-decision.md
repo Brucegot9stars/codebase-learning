@@ -1,6 +1,6 @@
 # Lifecycle and Reachability Decision Guide
 
-Use this guide when classifying important files and symbols during workflow step 4. It exists to prevent two recurring errors: treating file existence as evidence of active use, and treating "no static callers" as proof of dead code.
+Use this guide during evidence checks to classify important files and symbols. Verify how the inspected configuration can reach the code and record open dynamic paths.
 
 ## Contents
 
@@ -30,7 +30,7 @@ Deprecated code may still be reachable. Code with no static callers may still be
 | Medium | Generated-file header, codegen manifest entry | Generated |
 | Weak | File name, directory name, comment, TODO | Signal only; never sufficient alone |
 
-Label confidence as `confirmed` for strong signals, `inferred` for medium signals, and `needs validation` for weak signals.
+A signal only establishes the claim it directly supports. A deprecation annotation confirms the declared lifecycle. Registration under a flag confirms the binding and supports conditional reachability. Use `inferred` for deductions and `needs validation` when missing evidence could change the conclusion.
 
 ## Decision procedure
 
